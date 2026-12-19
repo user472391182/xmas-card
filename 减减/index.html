@@ -81,6 +81,9 @@ canvas{width:100%;height:100%;display:block;object-fit:contain}
 .bar input{flex:1;min-width:0;accent-color:#f5c556}
 .bar span{font-size:12px;min-width:92px;text-align:right;opacity:.85;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hint{position:absolute;top:14px;top:calc(14px + env(safe-area-inset-top));left:0;right:0;text-align:center;font-size:12px;letter-spacing:.12em;color:rgba(246,232,200,.55);pointer-events:none}
+.sndhint{position:absolute;left:50%;top:calc(50% + 66px);transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(6,10,20,.74);border:1px solid rgba(245,197,86,.55);color:#ffe3a1;font-size:13px;letter-spacing:.04em;white-space:nowrap;pointer-events:none;backdrop-filter:blur(6px);opacity:0;transition:opacity .25s;z-index:5}
+.sndhint.show{opacity:1;animation:sndPulse 1.6s ease-in-out infinite}
+@keyframes sndPulse{50%{box-shadow:0 0 0 7px rgba(245,197,86,.12)}}
 @media (max-width:560px){.play{width:88px;height:88px;font-size:32px}.bar{gap:8px;padding-left:12px;padding-right:12px}.bar button{width:36px;height:36px}.bar span{min-width:78px;font-size:11px}}
 @media (hover:none){.bar{opacity:.94}.box .hint{top:calc(12px + env(safe-area-inset-top))}}
 </style>
@@ -89,6 +92,7 @@ canvas{width:100%;height:100%;display:block;object-fit:contain}
 <div class="wrap"><div class="box" id="box">
   <canvas id="stage"></canvas>
   <button class="play" id="bigPlay" aria-label="播放">▶</button>
+  <div class="sndhint" id="sndHint">🔇 轻触屏幕开启声音</div>
   <div class="hint">Merry Christmas · 为你定制</div>
   <div class="bar">
     <button id="pp" title="播放/暂停">▶</button>
@@ -857,6 +861,14 @@ canvas{width:100%;height:100%;display:block;object-fit:contain}
   var bigPlay = document.getElementById('bigPlay'), pp = document.getElementById('pp'), rp = document.getElementById('rp');
   var seek = document.getElementById('seek'), tm = document.getElementById('tm');
   var mu = document.getElementById('mu'), fsb = document.getElementById('fsb'), box = document.getElementById('box');
+  var sndHint = document.getElementById('sndHint');
+  if (!sndHint) {
+    sndHint = document.createElement('div');
+    sndHint.id = 'sndHint'; sndHint.className = 'sndhint';
+    sndHint.textContent = '🔇 轻触屏幕开启声音';
+    box.appendChild(sndHint);
+  }
+  function showHint(on) { sndHint.classList.toggle('show', !!on); }
 
   function dur() { return (isFinite(v.duration) && v.duration > 0) ? v.duration : 18.0; }
   function fmt(t) {
@@ -895,24 +907,74 @@ canvas{width:100%;height:100%;display:block;object-fit:contain}
   v.addEventListener('seeked', function () { pending = true; });
   v.addEventListener('timeupdate', function () { pending = true; });
   v.addEventListener('play', function () { bigPlay.classList.add('hide'); pp.textContent = '❚❚'; });
-  v.addEventListener('pause', function () { pp.textContent = '▶'; });
+  v.addEventListener('pause', function () { pp.textContent = '▶'; showHint(false); });
   v.addEventListener('ended', function () {
-    pp.textContent = '▶'; bigPlay.textContent = '↺'; bigPlay.classList.remove('hide'); pending = true;
+    pp.textContent = '▶'; bigPlay.textContent = '↺'; bigPlay.classList.remove('hide'); showHint(false); pending = true;
   });
 
-  function play() { if (v.ended) v.currentTime = 0; v.muted = false; mu.textContent = '🔊'; v.play().catch(function () {}); }
+  function play() { if (v.ended) v.currentTime = 0; v.muted = false; mu.textContent = '🔊'; showHint(false); v.play().catch(function () {}); }
+
+  /* ---------- autoplay on open: try with sound first, fall back to muted + one-tap unmute ---------- */
+  var autoTried = false;
+  function tryAutoplay() {
+    if (autoTried) return;
+    autoTried = true;
+    if (!v.paused || v.ended) return;
+    if (v.ended) v.currentTime = 0;
+    v.muted = false; mu.textContent = '🔊';
+    var p;
+    try { p = v.play(); } catch (e) { p = null; }
+    if (!p || !p.catch) return;
+    p.catch(function () {
+      // unmuted autoplay blocked (common on iOS Safari / Android Chrome / WeChat) -> muted autoplay, then unlock on first touch
+      v.muted = true; mu.textContent = '🔇';
+      var q;
+      try { q = v.play(); } catch (e) { q = null; }
+      if (q && q.then) {
+        q.then(function () { if (v.muted) showHint(true); }).catch(function () { /* leave the big play button for a manual tap */ });
+      }
+    });
+  }
+  function unlockSound() {
+    if (!v.muted) return;
+    lastUnlock = Date.now();
+    v.muted = false; mu.textContent = '🔊'; showHint(false);
+    if (v.paused && !v.ended) v.play().catch(function () {});
+  }
+  var lastUnlock = 0;
+  v.addEventListener('loadeddata', function () { pending = true; seek.max = dur(); tryAutoplay(); });
+  // WeChat in-app browser: hint bridge lets autoplay start with sound
+  if (/MicroMessenger/i.test(navigator.userAgent || '')) {
+    var wxKick = function () {
+      try {
+        if (window.WeixinJSBridge && window.WeixinJSBridge.invoke) {
+          window.WeixinJSBridge.invoke('getNetworkType', {}, function () { tryAutoplay(); });
+        } else { tryAutoplay(); }
+      } catch (e) { tryAutoplay(); }
+    };
+    if (window.WeixinJSBridge) wxKick();
+    document.addEventListener('WeixinJSBridgeReady', wxKick, false);
+  }
+
   bigPlay.addEventListener('click', play);
   pp.addEventListener('click', function () { if (v.paused) play(); else v.pause(); });
   rp.addEventListener('click', function () { v.currentTime = 0; play(); });
   seek.addEventListener('input', function () { v.currentTime = parseFloat(seek.value); });
-  mu.addEventListener('click', function () { v.muted = !v.muted; mu.textContent = v.muted ? '🔇' : '🔊'; });
+  mu.addEventListener('click', function () { v.muted = !v.muted; mu.textContent = v.muted ? '🔇' : '🔊'; showHint(false); });
   fsb.addEventListener('click', function () {
     if (document.fullscreenElement) document.exitFullscreen();
     else if (box.requestFullscreen) box.requestFullscreen();
     else if (box.webkitRequestFullscreen) box.webkitRequestFullscreen();
   });
-  // tap the video area to toggle play
-  stage.addEventListener('click', function () { if (v.paused) play(); else v.pause(); });
+  // tap the video area: first tap while muted-autoplaying turns the sound on; afterwards toggles play/pause
+  stage.addEventListener('click', function () {
+    if (v.muted && !v.paused) { unlockSound(); return; }
+    if (Date.now() - lastUnlock < 700) return; // ignore the tail of the same tap that just turned the sound on
+    if (v.paused) play(); else v.pause();
+  });
+  document.addEventListener('pointerdown', function () { if (v.muted && !v.paused) unlockSound(); }, { passive: true });
+  document.addEventListener('touchstart', function () { if (v.muted && !v.paused) unlockSound(); }, { passive: true });
+  document.addEventListener('WeixinJSBridgeReady', function () { /* noop: handled above */ }, false);
 
   if (document.fonts && document.fonts.load) {
     try {
