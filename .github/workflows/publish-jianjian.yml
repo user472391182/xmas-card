@@ -1,0 +1,24 @@
+name: publish-jianjian
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-jianjian.yml'
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: download and place card
+        run: |
+          mkdir -p '减减'
+          curl -fsSL --retry 3 -o '减减/index.html' 'https://aka.doubaocdn.com/s/4N9jkacF27'
+          ls -l '减减/index.html'
+      - name: commit and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add '减减/index.html'
+          git commit -m '添加定制贺卡：减减' || true
+          git push
